@@ -1,6 +1,6 @@
 ---
 id: 5FuRPmxHlK0MaW4ZGiERm6
-version: 2
+format-version: 2
 ---
 
 <p></p>
@@ -15,6 +15,19 @@ npm run dev
 
 
 # Deploy
+
+CONSIDERING
+
+```
+npm run dist
+```
+
+
+
+```
+npm run release
+```
+
 
 # 1\. Tag the commit the installer was built from
 
@@ -34,3 +47,5 @@ gh release create v0.1.28 \
   --title "Trundler 0.1.28" \
   --notes "Woolworths moved to Auth0 sessions and a GraphQL API. Requires trundler-mcp 0.1.12."
 ```
+
+<p></p>
