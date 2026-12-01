@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, Menu, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, Menu, nativeTheme } from 'electron'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -530,24 +530,61 @@ ipcMain.handle('chat:send', async (_e, text: string) => {
 
 // ---- Lifecycle ------------------------------------------------------------
 
-app.whenReady().then(async () => {
-  nativeTheme.themeSource = 'dark' // dark native title bar + window frame (DWM)
-  Menu.setApplicationMenu(null) // no default File/Edit/View… menu bar
-  if (process.platform === 'darwin' && app.dock) {
-    app.dock.setIcon(join(ICON_DIR, 'icon.png')) // dock icon in dev (packaged uses icns)
-  }
-  await boot()
-  await createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+app
+  .whenReady()
+  .then(async () => {
+    nativeTheme.themeSource = 'dark' // dark native title bar + window frame (DWM)
+    Menu.setApplicationMenu(null) // no default File/Edit/View… menu bar
+    // Dock icon for unpackaged runs only. A packaged app takes its icon from the
+    // bundle's icns, and build/ is not packed into app.asar, so setIcon on the
+    // missing file throws. Before this guard that aborted startup on macOS
+    // before the window was created: a dock icon and no window.
+    if (process.platform === 'darwin' && app.dock && !app.isPackaged) {
+      try {
+        app.dock.setIcon(join(ICON_DIR, 'icon.png'))
+      } catch (err) {
+        console.warn('[trundler] dock icon not set:', err)
+      }
+    }
+    await boot()
+    await createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
+  .catch((err) => {
+    // Without this a startup failure is silent: on macOS the process stays alive
+    // with no window, because the app doesn't quit when it has none.
+    console.error('[trundler] startup failed:', err)
+    dialog.showErrorBox('Trundler could not start', err instanceof Error ? err.message : String(err))
+    app.quit()
+  })
+
+// macOS keeps the app (and its MCP connection) alive with no windows, the
+// platform convention; reopening from the dock creates a window via `activate`.
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('window-all-closed', async () => {
-  logger?.event('session-end', {})
-  logger?.close()
-  currentRun?.abort() // takes any in-flight CLI child down with it
-  await claudeBridge.stop()
-  await mcp.close()
-  if (process.platform !== 'darwin') app.quit()
+// Shut down in will-quit, holding the quit until cleanup finishes. Electron
+// doesn't await async event handlers, so cleanup that only ran in
+// window-all-closed was cut off by a Cmd+Q quit and orphaned the MCP child.
+let shutDown = false
+app.on('will-quit', (e) => {
+  if (shutDown) return
+  e.preventDefault()
+  void (async () => {
+    try {
+      logger?.event('session-end', {})
+      logger?.close()
+      currentRun?.abort() // takes any in-flight CLI child down with it
+      await claudeBridge.stop()
+      await mcp.close()
+    } catch (err) {
+      console.error('[trundler] shutdown cleanup failed:', err)
+    } finally {
+      shutDown = true
+      app.quit()
+    }
+  })()
 })

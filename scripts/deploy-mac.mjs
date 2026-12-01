@@ -141,7 +141,9 @@ async function main() {
     doDmg ? '{ ls -1 dist/*.dmg 2>/dev/null || true; }' : ':',
     // Replacing the bundle under a running app breaks it, and killing it could
     // lose a session in progress, so stop and say so instead (exit 3).
-    doInstall ? 'if pgrep -x Trundler >/dev/null; then exit 3; fi' : ':',
+    // Match the main app process only: its MCP child runs the same binary with a
+    // script path argument, and can outlive a crashed app.
+    doInstall ? 'if pgrep -f "MacOS/Trundler( -[^/]*)?$" >/dev/null; then exit 3; fi' : ':',
     doInstall ? `rm -rf /Applications/${APP} && ditto ${built} /Applications/${APP}` : ':',
     `codesign --verify --deep --strict ${target}`,
     `echo "  app version: $(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" ${target}/Contents/Info.plist)"`,

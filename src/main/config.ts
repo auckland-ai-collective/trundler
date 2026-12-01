@@ -27,6 +27,22 @@ function resolveMcpServerPath(): string {
   return LEGACY_MCP_PATH
 }
 
+/** A path into an installed copy of the package (any checkout's or app's node_modules). */
+const INSTALLED_PACKAGE = /[\\/]node_modules[\\/]@auckland-ai-collective[\\/]trundler-mcp[\\/]/
+
+/**
+ * Whether a saved MCP path is a frozen default rather than a deliberate choice.
+ * saveConfig used to persist the resolved default along with everything else, so
+ * whichever install ran first pinned the server to ITS node_modules copy and its
+ * version: a packaged app kept running a dev checkout's older trundler-mcp
+ * instead of the one it ships with. A path into some installed package that isn't
+ * this app's own is treated as that. A deliberate override (an MCP checkout's
+ * dist/, or TRUNDLER_MCP_PATH) doesn't point into node_modules and is kept.
+ */
+function isFrozenDefault(saved: string, resolved: string): boolean {
+  return saved !== resolved && INSTALLED_PACKAGE.test(saved)
+}
+
 function defaults(): AppConfig {
   return {
     backend: (process.env.TRUNDLER_BACKEND as AppConfig['backend']) || 'ollama',
@@ -66,9 +82,14 @@ export function loadConfig(): AppConfig {
     const path = configPath()
     if (existsSync(path)) {
       const saved = JSON.parse(readFileSync(path, 'utf-8')) as Partial<AppConfig>
+      const mcpServerPath =
+        saved.mcpServerPath && !isFrozenDefault(saved.mcpServerPath, base.mcpServerPath)
+          ? saved.mcpServerPath
+          : base.mcpServerPath
       return {
         ...base,
         ...saved,
+        mcpServerPath,
         ollama: { ...base.ollama, ...saved.ollama },
         anthropic: { ...base.anthropic, ...saved.anthropic },
         claudeCode: { ...base.claudeCode, ...saved.claudeCode }
@@ -81,8 +102,12 @@ export function loadConfig(): AppConfig {
 }
 
 export function saveConfig(cfg: AppConfig): void {
+  // Persist the MCP path only when it's an override, so the default keeps
+  // following whichever copy of the package this install resolves.
+  const { mcpServerPath, ...rest } = cfg
+  const toSave = mcpServerPath === resolveMcpServerPath() ? rest : cfg
   try {
-    writeFileSync(configPath(), JSON.stringify(cfg, null, 2), 'utf-8')
+    writeFileSync(configPath(), JSON.stringify(toSave, null, 2), 'utf-8')
   } catch (err) {
     console.error('[config] failed to save:', err)
   }

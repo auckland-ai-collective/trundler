@@ -24,7 +24,10 @@ export class TrundlerMcp {
     this.transport = new StdioClientTransport({
       command: nodePath,
       args: [serverPath],
-      cwd: dirname(serverPath),
+      // The bundled server lives inside app.asar, which Electron reads as a
+      // directory but the OS can't chdir into, so the spawn would fail. The
+      // server doesn't depend on its cwd; inherit ours in that case.
+      cwd: /\.asar[\\/]/.test(serverPath) ? undefined : dirname(serverPath),
       env: { ...(process.env as Record<string, string>), ELECTRON_RUN_AS_NODE: '1' },
       stderr: 'inherit'
     })
