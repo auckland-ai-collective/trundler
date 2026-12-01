@@ -10,5 +10,6 @@ release/
 .DS_Store
 
 .mcp.json
+deploy-mac.local.json
 
 .havoc/

@@ -13,6 +13,14 @@ npm run dev
 
 
 
+Commit and push the two changed files. The script will refuse until you do, because the tree is now dirty.
+
+
+```
+npm run release -- --dry-run runs every check and publishes nothing.
+npm run release prompts for notes and confirms, or npm run release -- "your notes" skips the notes prompt.
+```
+
 
 # Deploy
 

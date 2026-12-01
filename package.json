@@ -1,6 +1,6 @@
 {
   "name": "trundler-app",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "description": "Local grocery-shopping companion: a chat agent (Ollama, Claude API, or the Claude Code CLI) driving the trundler-mcp data layer, wrapped in an Electron desktop app.",
   "author": "Michael Wells <mike@aaic.nz>",
   "license": "MIT",
@@ -16,7 +16,8 @@
     "smoke": "node scripts/smoke.mjs",
     "libcheck": "node scripts/lib-check.mjs",
     "dist": "electron-vite build && electron-builder",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "deploy:mac": "node scripts/deploy-mac.mjs"
   },
   "dependencies": {
     "@auckland-ai-collective/trundler-mcp": "^0.1.12",
@@ -44,12 +45,17 @@
     "files": [
       "out/**/*"
     ],
+    "afterPack": "scripts/after-pack.cjs",
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"
     },
     "mac": {
-      "icon": "build/icon.icns"
+      "target": "dmg",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "linux": {
       "icon": "build/icon.png"

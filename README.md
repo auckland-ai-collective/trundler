@@ -112,6 +112,29 @@ npm run build      # compile main/preload/renderer into out/
 npm run dist       # + package a Windows installer (electron-builder)
 ```
 
+### Install on a Mac
+
+A macOS app can only be packaged on macOS, so the GitHub release carries the Windows
+installer only. `deploy:mac` builds here, pushes the build to a Mac over ssh, packages
+`Trundler.app` there and installs it into `/Applications`:
+
+```bash
+npm run deploy:mac               # build, package, install
+npm run deploy:mac -- --run      # ...and open it
+npm run deploy:mac -- --dmg      # ...and also leave a .dmg on the Mac
+npm run deploy:mac -- --no-install
+```
+
+Set the target in `deploy-mac.local.json` at the repo root (gitignored):
+`{ "host": "user@host", "identity": "<path to ssh key>", "dir": "<build dir on the Mac>" }`.
+Only `host` is required; `dir` defaults to `~/Builds/trundler`, a scratch folder the
+script overwrites. The Mac needs Node and npm. Quit Trundler on the Mac first; the script
+stops rather than replace a running app.
+
+The app is ad-hoc signed by [`scripts/after-pack.cjs`](scripts/after-pack.cjs), which is
+what lets it open on macOS Tahoe. It is not notarized, so it opens on your own Mac but
+Gatekeeper will refuse a copy sent to someone else.
+
 ## Signing in (Countdown)
 
 Countdown/Woolworths needs a login for cart and order history. Two ways:
