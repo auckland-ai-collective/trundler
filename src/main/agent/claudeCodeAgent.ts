@@ -268,8 +268,10 @@ function runOnce(opts: ClaudeCodeRunOptions): Promise<void> {
       if (err.code === 'ENOENT') {
         return finish(
           new Error(
-            `Couldn't run the Claude Code CLI ("${command}"). Install it with ` +
-              '`npm i -g @anthropic-ai/claude-code`, or set the command in Settings → Models.'
+            `Couldn't find the Claude Code CLI ("${command}") on PATH. If it isn't ` +
+              'installed, install it from https://claude.com/claude-code. If it is, ' +
+              'run `command -v claude` (macOS) or `where claude` (Windows) in a terminal ' +
+              'and paste that full path into Settings → Models → command.'
           )
         )
       }

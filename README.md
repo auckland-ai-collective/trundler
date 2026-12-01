@@ -65,7 +65,11 @@ Electron main (Node)                         Renderer (React)
     claude            # run once to sign in, then quit
     ```
     No API key is involved — the CLI carries its own credentials. Settings → Models
-    shows whether the app can find it.
+    shows whether the app can find it. On macOS the app reads your shell's `PATH` at
+    startup (apps opened from Finder don't get it otherwise), so a `claude` that works
+    in your terminal is found. The copy bundled inside the VS Code extension is not on
+    any `PATH`; if `claude` isn't found, set the command to the full path that
+    `command -v claude` prints.
 
 That's it — the grocery data layer (`@auckland-ai-collective/trundler-mcp`) is a
 dependency and installs automatically. No second repo to clone or build.

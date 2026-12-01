@@ -17,6 +17,7 @@ import { listOllamaModels } from './ollamaModels.js'
 import { buildSystemPrompt, favoritesPromptSection } from './agent/system.js'
 import { loadFavorites, toggleFavorite, removeFavorite } from './favorites.js'
 import { Logger, forcedDebug } from './logger.js'
+import { ensureShellPath } from './shellPath.js'
 import type { Backend, ChatMessage } from './agent/types.js'
 import type { AgentEvent, AppConfig, AuthStatus, Favorite, Product, ToolCall } from '../shared/types.js'
 
@@ -310,9 +311,10 @@ ipcMain.handle('ollama:models', (_e, baseUrl?: string) =>
 )
 
 /** Is the local Claude Code CLI installed? Cheap probe for the settings UI. */
-ipcMain.handle('claudeCode:status', (_e, command?: string) =>
-  detectClaudeCode(command || config.claudeCode.command)
-)
+ipcMain.handle('claudeCode:status', async (_e, command?: string) => {
+  await ensureShellPath()
+  return detectClaudeCode(command || config.claudeCode.command)
+})
 
 ipcMain.handle('chat:reset', () => {
   history = []
@@ -427,6 +429,7 @@ async function sendViaClaudeCode(text: string, prompt: string): Promise<void> {
   let reply = ''
   try {
     const workspace = await prepareClaudeCode(claudeCodePrompt(prompt))
+    await ensureShellPath()
     await runClaudeCode({
       command: config.claudeCode.command,
       model: config.claudeCode.model,
@@ -533,6 +536,9 @@ ipcMain.handle('chat:send', async (_e, text: string) => {
 app
   .whenReady()
   .then(async () => {
+    // Start reading the shell's PATH now, off the critical path; the Claude Code
+    // calls await it before looking up the CLI.
+    void ensureShellPath()
     nativeTheme.themeSource = 'dark' // dark native title bar + window frame (DWM)
     Menu.setApplicationMenu(null) // no default File/Edit/View… menu bar
     // Dock icon for unpackaged runs only. A packaged app takes its icon from the
