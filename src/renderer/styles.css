@@ -127,6 +127,15 @@ body {
   font-size: 13px;
   min-width: 120px;
 }
+/* Store names run long; keep the picker from pushing the bar's other controls off. */
+.ctl select.store-select {
+  width: 190px;
+  text-overflow: ellipsis;
+}
+/* No store chosen yet — nothing can be priced until one is, so draw the eye. */
+.ctl select.store-select.unset {
+  border-color: var(--accent);
+}
 .settings-drawer {
   position: absolute;
   top: 100%;

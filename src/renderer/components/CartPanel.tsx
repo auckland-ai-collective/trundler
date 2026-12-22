@@ -98,7 +98,11 @@ export function CartPanel({
       ) : null}
 
       {cart == null ? (
-        <div className="cart-empty">Refresh to load your cart.</div>
+        <div className="cart-empty">
+          {provider === 'countdown'
+            ? 'Refresh to load your cart.'
+            : 'No cart for this provider yet. Prices and specials only.'}
+        </div>
       ) : count === 0 ? (
         <div className="cart-empty">No items yet.</div>
       ) : detailMissing ? (

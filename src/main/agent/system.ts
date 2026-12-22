@@ -1,27 +1,87 @@
-/** Build the system prompt: our companion framing + trundler's own presentation
- *  instructions (letter labels, price-per-unit, cheapest-first). */
-export function buildSystemPrompt(mcpInstructions: string, defaultProvider: string): string {
+import type { StoreInfo } from '../../shared/types.js'
+
+/** What the shopper has selected in the app, which the agent must work within. */
+export interface ShoppingContext {
+  /** The provider id chosen in the top bar. */
+  provider: string
+  /** Whether that provider prices per store. */
+  usesStores: boolean
+  /** The chosen store; null when none is chosen; undefined when it couldn't be
+   *  read (so the agent is told to find out rather than assume). */
+  store: StoreInfo | null | undefined
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  countdown: 'Countdown / Woolworths NZ',
+  newworld: 'New World',
+  paknsave: "Pak'nSave"
+}
+
+/** The block that tells the agent which chain and store it is shopping at. */
+function selectionSection(ctx: ShoppingContext): string[] {
+  const name = PROVIDER_NAMES[ctx.provider] ?? ctx.provider
+  const lines = [
+    "--- The shopper's current selection (set in the app) ---",
+    `Provider: ${name} — provider id "${ctx.provider}".`,
+    '- This is the chain the shopper is using. Use it for every tool call unless they',
+    '  explicitly name a different chain. Never switch to another provider by yourself,',
+    '  and never ask which chain to use — it is already chosen.',
+    `- A tool call that leaves out \`provider\` runs against "${ctx.provider}".`
+  ]
+  if (!ctx.usesStores) return lines
+
+  if (ctx.store) {
+    lines.push(
+      `Store: ${ctx.store.name} — store id "${ctx.store.id}".`,
+      '- This store is already selected and saved, so search straight away. Do not call',
+      '  list_stores or set_store, and do not ask which store, unless the shopper asks',
+      '  to change store.'
+    )
+  } else if (ctx.store === null) {
+    lines.push(
+      'Store: none selected yet.',
+      '- Prices at this chain are per-store, so nothing can be searched until one is',
+      '  chosen. Ask the shopper which store they shop at, find it with list_stores',
+      '  (pass their answer as `query`), then select it with set_store. If exactly one',
+      '  store matches what they said, select it without asking again.'
+    )
+  } else {
+    lines.push(
+      'Store: the saved selection could not be read just now.',
+      '- Search straight away. Only if a tool reports that no store is selected, ask',
+      '  the shopper which store they shop at, find it with list_stores (pass their',
+      '  answer as `query`), then select it with set_store.'
+    )
+  }
+  return lines
+}
+
+/** Build the system prompt: our companion framing, the shopper's current
+ *  provider/store selection, and trundler's own presentation instructions
+ *  (letter labels, price-per-unit, cheapest-first). */
+export function buildSystemPrompt(mcpInstructions: string, ctx: ShoppingContext): string {
   const base = [
     'You are Trundler, a friendly, efficient grocery-shopping companion.',
     'You help the user plan meals, find products, compare prices across chains, and',
     'build a cart — using the trundler tools as your only source of live grocery data.',
     '',
-    'Providers you can shop:',
-    `- "countdown" (Countdown / Woolworths NZ) — the default provider (${defaultProvider}).`,
-    '  Full account access: search, specials, cart, and order history. Requires a login',
-    '  session; if a cart/order tool reports it is not authenticated, tell the user to run',
-    '  login (a browser window opens for them to sign in).',
+    'Providers you can shop (these ids are the values of the `provider` argument):',
+    '- "countdown" (Countdown / Woolworths NZ) — full account access: search, specials,',
+    '  cart, and order history. Requires a login session; if a cart/order tool reports',
+    '  it is not authenticated, tell the user to run login (a browser window opens for',
+    '  them to sign in).',
     '- "newworld" (New World) and "paknsave" (Pak\'nSave) — anonymous price/product',
-    '  browsing only (no cart). Pricing is per-store: if a read tool says no store is',
-    '  selected, call list_stores then set_store first.',
+    '  browsing only (no login, and no cart or order tools yet). Pricing is per-store.',
+    '',
+    ...selectionSection(ctx),
     '',
     'Guidance:',
-    '- Pass the `provider` argument when the user asks about a specific chain; otherwise',
-    '  use the default.',
     '- When comparing prices across chains, search each relevant provider and compare',
     '  price-per-unit, not pack price.',
     '- Before adding, updating, or removing cart items, briefly confirm what you are about',
     '  to do. (The app also shows the user an approval prompt for those actions.)',
+    '- If a tool fails with what looks like a temporary network or site error, call it',
+    '  once more before telling the shopper about it.',
     '- Keep replies concise and skimmable. Lead with the answer, then the detail.',
     '',
     'Quantities and pricing units:',

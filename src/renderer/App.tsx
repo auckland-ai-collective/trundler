@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentEvent, AppConfig, AuthStatus, Cart, Favorite, Product, ToolCall } from '../shared/types.js'
+import type {
+  AgentEvent,
+  AppConfig,
+  AuthStatus,
+  Cart,
+  Favorite,
+  Product,
+  StoreStatus,
+  ToolCall
+} from '../shared/types.js'
 import {
   CART_TOOLS,
   PRODUCT_TOOLS,
@@ -33,6 +42,8 @@ export function App(): JSX.Element {
   const [authBusy, setAuthBusy] = useState(false)
   const [authMessage, setAuthMessage] = useState<string | null>(null)
   const [favorites, setFavorites] = useState<Favorite[]>([])
+  // The active provider's selected store (null until read; see StoreStatus).
+  const [store, setStore] = useState<StoreStatus | null>(null)
 
   // Id of the assistant block currently receiving streamed text (null = none open).
   const openAssistant = useRef<string | null>(null)
@@ -85,6 +96,34 @@ export function App(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config?.defaultProvider])
 
+  // Load the selected store for the active provider, so the top bar shows it.
+  useEffect(() => {
+    const provider = config?.defaultProvider
+    if (!provider) return
+    setStore(null)
+    void loadStore(provider)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config?.defaultProvider])
+
+  async function loadStore(provider: string, refresh = false): Promise<void> {
+    const status = await window.trundler.storeStatus(provider, refresh)
+    // Ignore an answer for a provider the user has since switched away from.
+    if (configRef.current?.defaultProvider === provider) setStore(status)
+  }
+
+  /** Top-bar store pick: persist it, then reflect what was actually saved. */
+  async function onPickStore(storeId: string): Promise<void> {
+    const provider = config!.defaultProvider
+    const res = await window.trundler.mcpCall('set_store', { storeId, provider })
+    if (!res.ok) {
+      const err = (res.data as { error?: string })?.error
+      setAuthMessage(`Couldn't select that store: ${err ?? 'unknown error'}`)
+    } else {
+      setAuthMessage(null)
+    }
+    await loadStore(provider)
+  }
+
   function append(b: Block): void {
     setBlocks((prev) => [...prev, b])
   }
@@ -123,6 +162,8 @@ export function App(): JSX.Element {
           }
         }
         if (CART_TOOLS.has(evt.name)) refreshCart(evt.provider)
+        // The agent changed the store — bring the top bar's picker in step.
+        if (evt.ok && evt.name === 'set_store') void loadStore(evt.provider)
         break
       }
       case 'approval': {
@@ -336,6 +377,8 @@ export function App(): JSX.Element {
         toolCount={toolCount}
         auth={auth}
         authBusy={authBusy}
+        store={store}
+        onPickStore={onPickStore}
         onChange={onConfigChange}
         onNewChat={onNewChat}
         onLogin={onLogin}
@@ -347,7 +390,9 @@ export function App(): JSX.Element {
       <div className="main">
         <div className="chat">
           <div className="messages" ref={scrollRef} onScroll={onMessagesScroll}>
-            {blocks.length === 0 ? <EmptyState provider={provider} onPick={onPickSuggestion} /> : null}
+            {blocks.length === 0 ? (
+              <EmptyState provider={provider} store={store} onPick={onPickSuggestion} />
+            ) : null}
             {blocks.map((b) => (
               <BlockView
                 key={b.id}
@@ -453,11 +498,22 @@ const SUGGESTIONS = [
 
 function EmptyState({
   provider,
+  store,
   onPick
 }: {
   provider: string
+  store: StoreStatus | null
   onPick: (text: string) => void
 }): JSX.Element {
+  // Per-store providers can't price anything until a store is chosen, so say
+  // which one is in play — or that one still needs picking.
+  const storeLine = !store?.usesStores
+    ? null
+    : store.store
+      ? `Store: ${store.store.name}`
+      : store.error
+        ? null
+        : 'No store selected yet. Choose one in the top bar'
   return (
     <div className="empty">
       <div className="empty-title">What are we shopping for?</div>
@@ -468,7 +524,10 @@ function EmptyState({
           </button>
         ))}
       </div>
-      <div className="empty-sub">Provider: {provider}</div>
+      <div className="empty-sub">
+        Provider: {provider}
+        {storeLine ? ` · ${storeLine}` : ''}
+      </div>
     </div>
   )
 }

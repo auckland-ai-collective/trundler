@@ -7,6 +7,7 @@ import type {
   Favorite,
   OllamaModelsResult,
   Product,
+  StoreStatus,
   ToolInfo
 } from '../shared/types.js'
 
@@ -33,6 +34,10 @@ const api = {
     name: string,
     args: Record<string, unknown>
   ): Promise<{ ok: boolean; data: unknown }> => ipcRenderer.invoke('mcp:call', name, args),
+
+  /** The store a per-store provider is set to. `refresh` re-reads it. */
+  storeStatus: (provider: string, refresh?: boolean): Promise<StoreStatus> =>
+    ipcRenderer.invoke('store:status', provider, refresh),
 
   respondApproval: (id: string, approved: boolean): Promise<void> =>
     ipcRenderer.invoke('approval:respond', id, approved),

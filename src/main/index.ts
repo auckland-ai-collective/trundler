@@ -18,8 +18,17 @@ import { buildSystemPrompt, favoritesPromptSection } from './agent/system.js'
 import { loadFavorites, toggleFavorite, removeFavorite } from './favorites.js'
 import { Logger, forcedDebug } from './logger.js'
 import { ensureShellPath } from './shellPath.js'
-import type { Backend, ChatMessage } from './agent/types.js'
-import type { AgentEvent, AppConfig, AuthStatus, Favorite, Product, ToolCall } from '../shared/types.js'
+import { ActiveStores, usesStores } from './stores.js'
+import type { Backend, ChatMessage, ToolDef } from './agent/types.js'
+import type {
+  AgentEvent,
+  AppConfig,
+  AuthStatus,
+  Favorite,
+  Product,
+  StoreInfo,
+  ToolCall
+} from '../shared/types.js'
 
 /** Providers that use a login session (others are anonymous / read-only). */
 const AUTH_PROVIDERS = new Set(['countdown'])
@@ -33,7 +42,7 @@ const mcp = new TrundlerMcp()
 let config: AppConfig = { backend: 'ollama' } as AppConfig
 let history: ChatMessage[] = []
 let favorites: Favorite[] = []
-let systemPrompt = ''
+const stores = new ActiveStores()
 let currentRun: AbortController | null = null
 let logger: Logger
 let assistantBuf = ''
@@ -122,6 +131,126 @@ function providerOf(call: ToolCall): string {
   return typeof p === 'string' && p ? p : config.defaultProvider
 }
 
+/**
+ * The system prompt for the next message.
+ *
+ * Built at send time rather than cached, because it carries the shopper's
+ * current provider and store — both of which can change between messages, from
+ * the top bar or from the agent's own set_store call.
+ */
+function buildPrompt(): string {
+  const provider = config.defaultProvider
+  return buildSystemPrompt(mcp.instructions, {
+    provider,
+    usesStores: usesStores(provider),
+    store: stores.peek(provider)
+  })
+}
+
+/**
+ * Make the selected provider explicit on a tool call that left it out.
+ *
+ * trundler-mcp has its own built-in default provider, which knows nothing about
+ * what is selected here: a call without `provider` would quietly run against
+ * that chain instead of the shopper's. Filling it in is what makes "the
+ * selected provider" true at the data layer and not just in the prompt.
+ */
+function withProvider(args: Record<string, unknown> | undefined): Record<string, unknown> {
+  const p = args?.provider
+  if (typeof p === 'string' && p) return args!
+  return { ...(args ?? {}), provider: config.defaultProvider }
+}
+
+/**
+ * The tool list as the model should see it.
+ *
+ * Each tool's `provider` argument is documented by the server as defaulting to
+ * its own built-in provider. Left as-is, that description contradicts the
+ * prompt and invites the model to pass the wrong chain, so it is restated in
+ * terms of the shopper's selection (which `withProvider` then enforces).
+ */
+function toolsForModel(): ToolDef[] {
+  const description =
+    'Shopping provider id: "countdown", "newworld" or "paknsave". Omit to use the ' +
+    `shopper's selected provider (currently "${config.defaultProvider}").`
+  return mcp.getTools().map((tool) => {
+    const props = tool.parameters.properties as Record<string, Record<string, unknown>> | undefined
+    if (!props?.provider) return tool
+    return {
+      ...tool,
+      parameters: {
+        ...tool.parameters,
+        properties: { ...props, provider: { ...props.provider, description } }
+      }
+    }
+  })
+}
+
+/** Failures worth a second attempt: the request never really got an answer. The
+ *  first two are how the New World / Pak'nSave guest-token step reports its
+ *  occasional refusal, which a moment later succeeds. */
+const TRANSIENT_ERROR =
+  /guest token|fs-user-token|fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i
+
+/** Never repeated automatically: cart changes must not be applied twice, and
+ *  login opens a browser window. */
+const NEVER_RETRY = new Set([...MUTATING_TOOLS, 'login', 'logout'])
+
+const MAX_ATTEMPTS = 3
+
+function toolError(data: unknown): string | null {
+  if (data && typeof data === 'object' && 'error' in (data as object)) {
+    return String((data as { error: unknown }).error)
+  }
+  return null
+}
+
+/**
+ * Call a trundler tool, riding out transient failures on read-only calls.
+ *
+ * Every tool call in the app goes through here, so a single blip is retried
+ * the same way whether it came from the agent, the top bar, or the cart panel
+ * — rather than being handed to the model, which tends to give up and ask the
+ * shopper what to do.
+ */
+async function callMcp(name: string, args: Record<string, unknown>): Promise<unknown> {
+  const retryable = !NEVER_RETRY.has(name)
+  for (let attempt = 1; ; attempt++) {
+    const again = (message: string): boolean =>
+      retryable && attempt < MAX_ATTEMPTS && TRANSIENT_ERROR.test(message)
+
+    let data: unknown
+    try {
+      data = await mcp.callTool(name, args)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (!again(message)) throw err
+      logger?.event('mcp-retry', { name, attempt, error: message })
+      await delay(600 * attempt)
+      continue
+    }
+
+    const error = toolError(data)
+    if (error && again(error)) {
+      logger?.event('mcp-retry', { name, attempt, error })
+      await delay(600 * attempt)
+      continue
+    }
+
+    // Keep the known store in step with a selection made by anyone — the agent
+    // or the top bar — so the next prompt names the right one.
+    if (!error && name === 'set_store') {
+      const provider = typeof args.provider === 'string' ? args.provider : config.defaultProvider
+      stores.remember(provider, data as StoreInfo)
+    }
+    return data
+  }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 /** Ask the user to approve a cart mutation. Auto-approves when the gate is off. */
 function requestApproval(call: ToolCall): Promise<boolean> {
   if (!config.requireCartApproval) {
@@ -149,8 +278,9 @@ function requestApproval(call: ToolCall): Promise<boolean> {
  */
 async function runAgentTool(
   name: string,
-  args: Record<string, unknown>
+  rawArgs: Record<string, unknown>
 ): Promise<{ ok: boolean; data: unknown }> {
+  const args = withProvider(rawArgs)
   const call: ToolCall = { id: randomUUID(), name, args }
   emit({ type: 'tool-call', call })
 
@@ -164,9 +294,8 @@ async function runAgentTool(
   }
 
   try {
-    const data = await mcp.callTool(name, args)
-    const ok = !(data && typeof data === 'object' && 'error' in (data as object))
-    return finish(ok, data)
+    const data = await callMcp(name, args)
+    return finish(!toolError(data), data)
   } catch (err) {
     return finish(false, { error: err instanceof Error ? err.message : String(err) })
   }
@@ -174,7 +303,7 @@ async function runAgentTool(
 
 /** Loopback MCP proxy endpoint for the Claude Code CLI. Started on first use. */
 const claudeBridge = new ClaudeCodeBridge({
-  listTools: () => mcp.getTools(),
+  listTools: () => toolsForModel(),
   callTool: runAgentTool
 })
 
@@ -238,8 +367,10 @@ async function boot(): Promise<void> {
   logger = new Logger(config.debugLogging || forcedDebug())
   try {
     await mcp.connect(config.mcpServerPath, process.execPath)
-    systemPrompt = buildSystemPrompt(mcp.instructions, config.defaultProvider)
     console.log(`[trundler] MCP connected, ${mcp.getTools().length} tools`)
+    // Learn the saved store now, in the background, so it is already known by
+    // the time the first message is sent.
+    void stores.resolve(config.defaultProvider)
     logger.event('session-start', {
       appVersion: app.getVersion(),
       ...modelInfo(config),
@@ -247,8 +378,7 @@ async function boot(): Promise<void> {
       mcpServerPath: config.mcpServerPath,
       mcpVersion: mcp.serverInfo?.version,
       tools: mcp.getTools().length,
-      toolNames: mcp.getTools().map((t) => t.name),
-      systemPrompt
+      toolNames: mcp.getTools().map((t) => t.name)
     })
   } catch (err) {
     console.error('[trundler] MCP connection failed:', err)
@@ -266,9 +396,13 @@ ipcMain.handle('config:get', () => config)
 
 ipcMain.handle('config:set', (_e, next: AppConfig) => {
   const before = modelInfo(config)
+  const providerBefore = config.defaultProvider
   config = next
   saveConfig(config)
-  systemPrompt = buildSystemPrompt(mcp.instructions, config.defaultProvider)
+  if (config.defaultProvider !== providerBefore) {
+    logger?.event('provider-change', { from: providerBefore, to: config.defaultProvider })
+    void stores.resolve(config.defaultProvider)
+  }
 
   // Apply the debug-logging setting (a CLI flag / env can still force it on).
   const wasEnabled = logger?.enabled
@@ -327,8 +461,8 @@ ipcMain.handle('chat:reset', () => {
 /** Direct, user-initiated MCP call (cart panel refresh, add button, store setup). */
 ipcMain.handle('mcp:call', async (_e, name: string, args: Record<string, unknown>) => {
   try {
-    const data = await mcp.callTool(name, args ?? {})
-    const ok = !(data && typeof data === 'object' && 'error' in (data as object))
+    const data = await callMcp(name, withProvider(args))
+    const ok = !toolError(data)
     logger?.event('mcp-direct-call', { name, args, ok, data })
     if (name === 'cart_get') {
       const provider = (args?.provider as string) || config.defaultProvider
@@ -341,6 +475,11 @@ ipcMain.handle('mcp:call', async (_e, name: string, args: Record<string, unknown
     return { ok: false, data: { error: message } }
   }
 })
+
+/** The store the given provider is set to, for the top bar's Store picker. */
+ipcMain.handle('store:status', (_e, provider: string, refresh?: boolean) =>
+  stores.resolve(provider, Boolean(refresh))
+)
 
 ipcMain.handle('approval:respond', (_e, id: string, approved: boolean) => {
   logger?.event('approval-response', { id, approved })
@@ -406,7 +545,6 @@ ipcMain.handle('auth:logout', async (_e, provider: string) => {
     // Clear on-disk session, then respawn so the server drops its cached tokens.
     await new TokenStore(provider).clear()
     await mcp.reconnect()
-    systemPrompt = buildSystemPrompt(mcp.instructions, config.defaultProvider)
   } catch (err) {
     logger?.event('auth-logout-error', { provider, error: err instanceof Error ? err.message : String(err) })
   }
@@ -490,7 +628,19 @@ ipcMain.handle('chat:send', async (_e, text: string) => {
 
   history.push({ role: 'user', content: text })
   currentRun = new AbortController()
-  logger?.event('user-message', { text, ...modelInfo(config), provider: config.defaultProvider })
+
+  // The prompt names the shopper's provider and store, so make sure the store
+  // has been read — normally instant (cached since startup); bounded so a slow
+  // network delays a message by a few seconds at most.
+  await stores.settle(config.defaultProvider, 8000)
+  const systemPrompt = buildPrompt()
+  logger?.event('user-message', {
+    text,
+    ...modelInfo(config),
+    provider: config.defaultProvider,
+    store: stores.peek(config.defaultProvider) ?? null,
+    systemPrompt
+  })
 
   // Append the current favorites so the agent can act on "my favorites" without
   // a lookup. Built per-send so it always reflects the live list.
@@ -509,13 +659,13 @@ ipcMain.handle('chat:send', async (_e, text: string) => {
       backend,
       prompt,
       history,
-      mcp.getTools(),
+      toolsForModel(),
       {
         onText: (delta) => emit({ type: 'text', delta }),
         onToolCall: (call) => emit({ type: 'tool-call', call }),
         onToolResult: (call, ok, data) =>
           emit({ type: 'tool-result', id: call.id, name: call.name, ok, provider: providerOf(call), data }),
-        callTool: (name, args) => mcp.callTool(name, args),
+        callTool: (name, args) => callMcp(name, withProvider(args)),
         requestApproval
       },
       currentRun.signal

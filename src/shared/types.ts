@@ -3,8 +3,14 @@
 // Grocery domain types come from the MCP package — single source of truth.
 // Type-only re-export: erased at compile time, so it never pulls the package
 // (or its Playwright graph) into the renderer bundle.
-import type { Product } from '@auckland-ai-collective/trundler-mcp'
-export type { Product, Cart, CartItem, CartTotals } from '@auckland-ai-collective/trundler-mcp'
+import type { Product, StoreInfo } from '@auckland-ai-collective/trundler-mcp'
+export type {
+  Product,
+  Cart,
+  CartItem,
+  CartTotals,
+  StoreInfo
+} from '@auckland-ai-collective/trundler-mcp'
 
 /** A product the user has favorited — a full snapshot (so the favorites view
  *  needs no live lookup) plus which provider it came from and when it was saved. */
@@ -33,6 +39,20 @@ export interface ToolCall {
   id: string
   name: string
   args: Record<string, unknown>
+}
+
+// ---- Store selection -------------------------------------------------------
+
+/** The store a per-store-pricing provider is currently set to, for the top bar
+ *  and for the agent's context. */
+export interface StoreStatus {
+  provider: string
+  /** False for providers with one national price list (no store to pick). */
+  usesStores: boolean
+  /** The selected store, or null when none has been chosen yet. */
+  store: StoreInfo | null
+  /** Set when the selection could not be read, so "none" isn't assumed. */
+  error?: string | null
 }
 
 // ---- Ollama model discovery ------------------------------------------------

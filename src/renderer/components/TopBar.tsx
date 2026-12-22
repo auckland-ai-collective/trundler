@@ -7,7 +7,9 @@ import type {
   ClaudeCodeStatus,
   OllamaModelInfo,
   OllamaModelsResult,
-  RecommendedModel
+  RecommendedModel,
+  StoreInfo,
+  StoreStatus
 } from '../../shared/types.js'
 
 interface Props {
@@ -15,6 +17,10 @@ interface Props {
   toolCount: number
   auth: AuthStatus | null
   authBusy: boolean
+  /** The active provider's selected store (null while it is being read). */
+  store: StoreStatus | null
+  onPickStore: (storeId: string) => Promise<void>
+
   onChange: (cfg: AppConfig) => void
   onNewChat: () => void
   onLogin: () => void
@@ -34,6 +40,8 @@ export function TopBar({
   toolCount,
   auth,
   authBusy,
+  store,
+  onPickStore,
   onChange,
   onNewChat,
   onLogin,
@@ -139,6 +147,10 @@ export function TopBar({
             ))}
           </select>
         </label>
+
+        {store?.usesStores ? (
+          <StorePicker provider={config.defaultProvider} status={store} onPick={onPickStore} />
+        ) : null}
 
         <label className="ctl">
           Brain
@@ -530,6 +542,86 @@ function Toggle({
         <span className="switch-knob" />
       </button>
     </div>
+  )
+}
+
+/**
+ * Store selector for providers that price per store (New World, Pak'nSave).
+ *
+ * Nothing can be searched at those chains until a store is chosen, and the
+ * agent is told which one is selected — so this is where that choice is made
+ * visible and changeable, rather than leaving it to be negotiated in chat.
+ */
+function StorePicker({
+  provider,
+  status,
+  onPick
+}: {
+  provider: string
+  status: StoreStatus
+  onPick: (storeId: string) => Promise<void>
+}): JSX.Element {
+  const [options, setOptions] = useState<StoreInfo[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  async function loadOptions(): Promise<void> {
+    setLoadError(null)
+    const res = await window.trundler.mcpCall('list_stores', { provider })
+    const list = (res.data as { stores?: StoreInfo[] })?.stores
+    if (!res.ok || !Array.isArray(list)) {
+      setLoadError((res.data as { error?: string })?.error ?? 'The store list could not be loaded.')
+      return
+    }
+    setOptions([...list].sort((a, b) => a.name.localeCompare(b.name)))
+  }
+
+  useEffect(() => {
+    setOptions(null)
+    void loadOptions()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provider])
+
+  async function pick(storeId: string): Promise<void> {
+    if (!storeId) return
+    setSaving(true)
+    try {
+      await onPick(storeId)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const current = status.store
+  // Until the list arrives, the current store is still shown as the one option.
+  const shown = options ?? (current ? [current] : [])
+  const listed = current ? shown.some((s) => s.id === current.id) : true
+
+  return (
+    <label className="ctl">
+      Store
+      <select
+        className={`store-select${current ? '' : ' unset'}`}
+        value={current?.id ?? ''}
+        disabled={saving}
+        title={loadError ?? current?.address ?? undefined}
+        // A failed load is retried when the picker is next opened.
+        onFocus={() => {
+          if (loadError) void loadOptions()
+        }}
+        onChange={(e) => void pick(e.target.value)}
+      >
+        <option value="" disabled>
+          {loadError ? 'Store list unavailable' : options ? 'Choose a store…' : 'Loading stores…'}
+        </option>
+        {current && !listed ? <option value={current.id}>{current.name}</option> : null}
+        {shown.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
 
