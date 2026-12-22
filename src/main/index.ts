@@ -19,6 +19,7 @@ import { loadFavorites, toggleFavorite, removeFavorite } from './favorites.js'
 import { Logger, forcedDebug } from './logger.js'
 import { ensureShellPath } from './shellPath.js'
 import { ActiveStores, usesStores } from './stores.js'
+import { pinCurlToHttp1 } from './curlConfig.js'
 import type { Backend, ChatMessage, ToolDef } from './agent/types.js'
 import type {
   AgentEvent,
@@ -365,6 +366,8 @@ async function boot(): Promise<void> {
   config = loadConfig()
   favorites = loadFavorites()
   logger = new Logger(config.debugLogging || forcedDebug())
+  // Before the MCP child is spawned: it inherits the environment this sets.
+  pinCurlToHttp1(app.getPath('userData'))
   try {
     await mcp.connect(config.mcpServerPath, process.execPath)
     console.log(`[trundler] MCP connected, ${mcp.getTools().length} tools`)

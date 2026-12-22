@@ -30,6 +30,12 @@ CONSIDERING
 npm run dist
 ```
 
+```
+npm run release -- --dry-run     # runs every check, publishes nothing
+npm run release -- "New world selector improvements"     # asks y/N, then creates the release
+```
+
+
 
 
 ```
